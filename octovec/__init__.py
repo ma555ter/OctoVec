@@ -497,3 +497,100 @@ class OctoInt8Index(OctoFractalIndex):
             _as_float_ptr(top_scores),
         )
         return list(top_ids[:actual]), [s * q_scale for s in top_scores[:actual]]
+
+import struct
+
+_OCTO_MAGIC = b"OCTOVEC5"
+
+
+def _save_fractal_index(idx, path: str):
+    is_i8 = isinstance(idx, OctoInt8Index)
+    mode = 2 if is_i8 else 1
+    alloc_cells = idx.allocated_cells
+    arena_bytes = 64 + alloc_cells * 256
+    active_buckets = [(cid, arr) for cid, arr in idx.buckets.items() if len(arr) > 0]
+
+    header = struct.pack(
+        "<8sIIIIII32x",
+        _OCTO_MAGIC,
+        mode,
+        idx.dim,
+        idx.num_vectors,
+        alloc_cells,
+        idx.split_threshold,
+        len(active_buckets),
+    )
+
+    with open(path, "wb") as f:
+        f.write(header)
+        # 1. Dump raw x86-64 fractal Klein arena directly
+        f.write(memoryview(idx.arena)[:arena_bytes])
+
+        # 2. Dump vector payload
+        if is_i8:
+            f.write(idx._matrix_i8.tobytes())
+            f.write(idx._v_sums.tobytes())
+            f.write(idx._v_scales.tobytes())
+        else:
+            f.write(idx._matrix.tobytes())
+
+        # 3. Dump leaf buckets
+        for cid, arr in active_buckets:
+            f.write(struct.pack("<II", cid, len(arr)))
+            f.write(arr.tobytes())
+
+
+def load_index(path: str):
+    """Loads OctoFractalIndex or OctoInt8Index from a binary .octo file."""
+    with open(path, "rb") as f:
+        hdr = f.read(64)
+        magic, mode, dim, num_vectors, alloc_cells, split_threshold, num_buckets = struct.unpack(
+            "<8sIIIIII32x", hdr
+        )
+        if magic != _OCTO_MAGIC:
+            raise ValueError("Invalid .octo index file header.")
+
+        cap = max(alloc_cells + 125, 50_000)
+        if mode == 2:
+            idx = OctoInt8Index(dim=dim, capacity_cells=cap, split_threshold=split_threshold)
+        else:
+            idx = OctoFractalIndex(dim=dim, capacity_cells=cap, split_threshold=split_threshold)
+
+        idx.num_vectors = num_vectors
+
+        # 1. Restore fractal arena directly into C buffer
+        arena_bytes = 64 + alloc_cells * 256
+        arena_raw = f.read(arena_bytes)
+        ctypes.memmove(idx._arena_ptr, arena_raw, arena_bytes)
+
+        # 2. Restore vector payload & bind C pointers
+        if mode == 2:
+            idx._matrix_i8 = array("b")
+            idx._matrix_i8.frombytes(f.read(num_vectors * dim))
+            idx._v_sums = array("i")
+            idx._v_sums.frombytes(f.read(num_vectors * 4))
+            idx._v_scales = array("f")
+            idx._v_scales.frombytes(f.read(num_vectors * 4))
+
+            base_i8_addr, _ = idx._matrix_i8.buffer_info()
+            idx._matrix_i8_ptr = ctypes.cast(base_i8_addr, _INT8_P)
+            idx._v_sums_ptr = _as_int32_ptr(idx._v_sums)
+            idx._v_scales_ptr = _as_float_ptr(idx._v_scales)
+        else:
+            idx._matrix = array("f")
+            idx._matrix.frombytes(f.read(num_vectors * dim * 4))
+            idx._matrix_ptr = _as_float_ptr(idx._matrix)
+
+        # 3. Restore leaf buckets
+        idx.buckets = {}
+        for _ in range(num_buckets):
+            cid, count = struct.unpack("<II", f.read(8))
+            arr = array("i")
+            arr.frombytes(f.read(count * 4))
+            idx.buckets[cid] = arr
+
+    return idx
+
+
+OctoFractalIndex.save = lambda self, path: _save_fractal_index(self, path)
+OctoFractalIndex.load = staticmethod(load_index)

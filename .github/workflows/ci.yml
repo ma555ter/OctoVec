@@ -1,8 +1,33 @@
 name: x86-64 NASM Build & Test
-on: [push, pull_request]
+
+on:
+  push:
+    branches: [ main ]
+  pull_request:
+    branches: [ main ]
+
 jobs:
   build-and-test:
-    runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        os: [ ubuntu-latest, macos-13 ]
+    runs-on: ${{ matrix.os }}
+
     steps:
       - uses: actions/checkout@v4
-      - run: make && PYTHONPATH=. python3 tests/test_octovec.py
+      - name: Install NASM (Linux)
+        if: runner.os == 'Linux'
+        run: sudo apt-get update && sudo apt-get install -y nasm gcc make
+      - name: Install NASM (macOS)
+        if: runner.os == 'macOS'
+        run: brew install nasm
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Build OctoVec
+        run: make
+      - name: Run All Unit Tests and Persistence Benchmarks
+        run: |
+          PYTHONPATH=. python3 tests/test_octovec.py
+          PYTHONPATH=. python3 tests/test_persistence.py
+          PYTHONPATH=. python3 tests/test_int8.py
