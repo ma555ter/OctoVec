@@ -252,9 +252,71 @@ def simulate_fibonacci_scale_grid():
     print(f"AVX2 F_12=144 Golden Steps: ||psi|| = {fib_norm:.7f} (KAM non-resonant S^7 spiral stability)")
 
 
+def simulate_planck_meander(ticks: int = 65_536):
+    """Demonstrates how continuous 'Music of the Spheres' emerges as a PDM envelope of a binary +/-1 Planck meander."""
+    G = 6.67430e-11
+    l_planck = math.sqrt((HBAR * G) / (C ** 3))
+    t_planck = l_planck / C
+    nu_planck = 1.0 / t_planck
+
+    # Carrier: binary +/-1 Planck meander modulated via 1st-order Sigma-Delta (PDM)
+    # Envelope: 4 cycles of a macroscopic de Broglie wave over `ticks` Planck steps
+    cycles = 4.0
+    integrator = 0.0
+    meander_bits = []
+    target_wave = []
+
+    for n in range(ticks):
+        phase = (2.0 * math.pi * cycles * n) / ticks
+        env = 0.85 * math.cos(phase)
+        target_wave.append(env)
+
+        # Binary Mobius phase flip: +1 (0 rad) or -1 (pi rad)
+        bit = 1.0 if integrator >= 0.0 else -1.0
+        meander_bits.append(bit)
+        integrator += env - bit
+
+    # Zero-mean vacuum check: average of +1 / -1 flips over integer cycles
+    dc_offset = sum(meander_bits) / ticks
+
+    # Low-pass demodulation using Fibonacci window F_13 = 233 ticks
+    win = 233
+    half = win // 2
+    reconstructed = []
+    reference = []
+    for i in range(half, ticks - half):
+        avg = sum(meander_bits[i - half : i + half + 1]) / win
+        reconstructed.append(avg)
+        reference.append(target_wave[i])
+
+    # Pearson correlation between discrete Planck meander envelope and smooth spherical wave
+    mean_r = sum(reconstructed) / len(reconstructed)
+    mean_t = sum(reference) / len(reference)
+    cov = sum((r - mean_r) * (t - mean_t) for r, t in zip(reconstructed, reference))
+    std_r = math.sqrt(sum((r - mean_r) ** 2 for r in reconstructed))
+    std_t = math.sqrt(sum((t - mean_t) ** 2 for t in reference))
+    corr = cov / (std_r * std_t)
+
+    # Feed demodulated phase into AVX2 Fano octonion state on S^7
+    u_fano = [0.0, 1.0, 0.0, 1.0, 0.0, 1.0, 0.0, 0.0]
+    norm_u = math.sqrt(sum(x * x for x in u_fano))
+    u_fano = [x / norm_u for x in u_fano]
+    theta_sample = math.acos(max(-1.0, min(1.0, reconstructed / 0.85)))
+    psi_emergent = array("f", [math.cos(theta_sample)] + [math.sin(theta_sample) * u_fano[i] for i in range(1, 8)])
+    s7_norm = math.sqrt(sum(x * x for x in psi_emergent))
+
+    print("\n=== 6. Planck Meander (+/-1 Binary Clock) -> Emergent Music of the Spheres ===")
+    print(f"Planck Time (t_P)         : {t_planck:.6e} s | Planck Clock Freq: {nu_planck:.4e} Hz")
+    print(f"Simulated Meander Ticks   : {ticks:,} binary (+1 / -1) Mobius phase flips")
+    print(f"Vacuum Mean Balance (<m>) : {dc_offset:+.6f} (zero-mean +/-1 symmetry)")
+    print(f"Fibonacci Filter (F_13=233): Waveform correlation = {corr:.6f} (smooth wave from binary bits)")
+    print(f"Emergent S^7 State Norm   : ||psi_emergent|| = {s7_norm:.7f} (continuous sphere from discrete clock)")
+
+
 if __name__ == "__main__":
     simulate_compton_clock()
     simulate_relativistic_de_broglie(beta=0.6)
     simulate_klein_bottle_localization()
     simulate_cosmological_constant()
     simulate_fibonacci_scale_grid()
+    simulate_planck_meander()
