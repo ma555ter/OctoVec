@@ -1,2 +1,2 @@
 # OctoVec — Fano-Octonion & 125^N Fractal Klein Bottle Vector Search Engine
-Подробная документация доступна в репозитории [ma555ter/OctoVec](https://github.com).
+*(Подробное описание архитектуры v0.2.0 и инструкцию по быстрой сборке см. в репозитории проекта)*
