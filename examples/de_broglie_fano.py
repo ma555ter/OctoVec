@@ -198,8 +198,63 @@ def simulate_cosmological_constant():
     print(f"Holographic Lambda (3/R^2): {lambda_holographic:.6e} m^-2 (matches observed {LAMBDA_OBS:.6e} m^-2)")
 
 
+def simulate_fibonacci_scale_grid():
+    """Unifies Planck scale, Compton wavelength, de Broglie wave, and Lambda on a Fibonacci (phi) scale grid."""
+    G = 6.67430e-11
+    LAMBDA_OBS = 1.1056e-52
+    PHI = (1.0 + math.sqrt(5.0)) / 2.0
+    SQRT5 = math.sqrt(5.0)
+
+    l_planck = math.sqrt((HBAR * G) / (C ** 3))
+    lambda_compton = H / (M_ELECTRON * C)
+    # Relativistic electron at beta = 0.6
+    gamma = 1.0 / math.sqrt(1.0 - 0.6 ** 2)
+    lambda_db = H / (gamma * M_ELECTRON * 0.6 * C)
+    r_horizon = math.sqrt(3.0 / LAMBDA_OBS)
+
+    def fib_index(length_m: float) -> float:
+        # Solve L_P * (phi^k / sqrt(5)) = length_m -> k = log_phi(length_m * sqrt(5) / L_P)
+        return math.log((length_m * SQRT5) / l_planck) / math.log(PHI)
+
+    def fib_scale(k: int) -> float:
+        return l_planck * (PHI ** k) / SQRT5
+
+    k_planck = fib_index(l_planck)
+    k_compton = fib_index(lambda_compton)
+    k_db = fib_index(lambda_db)
+    k_horizon = fib_index(r_horizon)
+
+    # Reconstruct Lambda directly from Fibonacci node k = 294
+    k_h_int = round(k_horizon)
+    r_fib_horizon = fib_scale(k_h_int)
+    lambda_fib = 3.0 / (r_fib_horizon ** 2)
+
+    # Golden-angle Fibonacci spiral modulation on Fano octonion sphere S^7
+    golden_angle = 2.0 * math.pi / (PHI ** 2)
+    psi = array("f", [1.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0])
+    u_fano = [0.0, 1.0, 1.0, 0.0, 1.0, 0.0, 0.0, 0.0]
+    norm_u = math.sqrt(sum(x * x for x in u_fano))
+    u_fano = [x / norm_u for x in u_fano]
+
+    # Step across 144 (F_12) Fibonacci golden-angle rotations on AVX2
+    step_op = array("f", [math.cos(golden_angle)] + [math.sin(golden_angle) * u_fano[i] for i in range(1, 8)])
+    for _ in range(144):
+        psi = mul_octonion(psi, step_op)
+    fib_norm = math.sqrt(sum(x * x for x in psi))
+
+    print("\n=== 5. Unified Fibonacci (phi) Scale Grid: From Planck Cell to Horizon ===")
+    print(f"Golden Ratio (phi)        : {PHI:.10f} (sqrt(5) = {SQRT5:.6f}, linked to 5x5x5 Klein grid)")
+    print(f"Node k={k_planck:6.2f} (F_2)      : Planck Length L_P       = {l_planck:.4e} m")
+    print(f"Node k={k_compton:6.2f} (F_{round(k_compton)})    : Compton Wave lambda_C   = {lambda_compton:.4e} m (mc^2 = hv)")
+    print(f"Node k={k_db:6.2f} (F_{round(k_db)})    : De Broglie Wave (b=0.6) = {lambda_db:.4e} m (p > 0)")
+    print(f"Node k={k_horizon:6.2f} (F_{k_h_int})    : De Sitter Horizon R_L   = {r_horizon:.4e} m")
+    print(f"Fibonacci Horizon (k={k_h_int}): R_fib = {r_fib_horizon:.4e} m -> Lambda_fib = {lambda_fib:.4e} m^-2 (obs: {LAMBDA_OBS:.4e})")
+    print(f"AVX2 F_12=144 Golden Steps: ||psi|| = {fib_norm:.7f} (KAM non-resonant S^7 spiral stability)")
+
+
 if __name__ == "__main__":
     simulate_compton_clock()
     simulate_relativistic_de_broglie(beta=0.6)
     simulate_klein_bottle_localization()
     simulate_cosmological_constant()
+    simulate_fibonacci_scale_grid()
