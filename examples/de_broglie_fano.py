@@ -301,7 +301,7 @@ def simulate_planck_meander(ticks: int = 65_536):
     u_fano = [0.0, 1.0, 0.0, 1.0, 0.0, 1.0, 0.0, 0.0]
     norm_u = math.sqrt(sum(x * x for x in u_fano))
     u_fano = [x / norm_u for x in u_fano]
-    theta_sample = math.acos(max(-1.0, min(1.0, reconstructed / 0.85)))
+    theta_sample = math.acos(max(-1.0, min(1.0, next(iter(reconstructed)) / 0.85)))
     psi_emergent = array("f", [math.cos(theta_sample)] + [math.sin(theta_sample) * u_fano[i] for i in range(1, 8)])
     s7_norm = math.sqrt(sum(x * x for x in psi_emergent))
 
