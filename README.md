@@ -5,7 +5,7 @@ A zero-dependency, low-level vector search engine written in pure **x86-64 assem
 ## Architecture
 
 1. **4-Octonion Fano Folding (`src/fano_octonion.asm`)**:
-   - Splits high-dimensional embeddings (e.g., 384D, 768D, 1536D) into 4 quadrants and folds each via non-commutative octonion multiplication over the oriented Fano plane (`PSL(2,7)`), producing a compact **32D signature** (128 bytes = 4 YMM registers).
+   - Splits high-dimensional embeddings (e.g., 384D, 768D, 1536D) into 4 quadrants and folds each via depth-1 non-commutative octonion multiplication over the oriented Fano plane (`PSL(2,7)`), producing a compact **32D signature** (128 bytes = 4 YMM registers).
 2. **3D Klein Bottle / Möbius Torus Router (`src/klein_index.asm`)**:
    - Maps index clusters onto a `5 × 5 × 5` (125 cells) 3D Klein bottle with a Möbius twist along the X-axis boundary (`y → 4 - y`), preventing greedy search from getting trapped in local minima.
    - Fits entirely inside **L1 CPU cache** (125 × 256 bytes = 32 KB).
@@ -29,4 +29,4 @@ PYTHONPATH=. python3 tests/test_octovec.py
 
 ## License
 
-Apache License 2.0
+Apache License 2.0 — see `LICENSE` for details.
