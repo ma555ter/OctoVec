@@ -389,3 +389,8 @@ fk_route_subcluster32:
 .sub_done:
     vzeroupper
     ret
+
+; -----------------------------------------------------------------------------
+; uint64_t fk_route_subcluster32(const void* arena [rdi], uint64_t base_id [rsi], const float* q_sig32 [rdx], uint64_t start_offset [rcx])
+; Greedy walk inside a single 5x5x5 cluster starting at base_id using 32D signatures.
+; Returns winning global cell ID (base_id .. base_id+124) in rax.

@@ -186,10 +186,13 @@ _lib.fk_subdivide_cell.restype = ctypes.c_int64
 
 _lib.fk_route_fractal32.argtypes = [ctypes.c_void_p, _FLOAT_P, ctypes.c_uint64]
 _lib.fk_route_fractal32.restype = ctypes.c_uint64
+_lib.fk_route_subcluster32.argtypes = [ctypes.c_void_p, ctypes.c_uint64, _FLOAT_P, ctypes.c_uint64]
+_lib.fk_route_subcluster32.restype = ctypes.c_uint64
+
 
 
 class OctoFractalIndex:
-    """Hybrid 125^N Fractal Klein Bottle + 4-Octonion Fano Vector Search Engine."""
+    """Hybrid 125^N Fractal Klein Bottle + 4-Octonion Fano Vector Search Engine (High-Recall v0.3)."""
 
     def __init__(self, dim: int, capacity_cells: int = 50_000, split_threshold: int = 350):
         if dim % 32 != 0:
@@ -220,12 +223,16 @@ class OctoFractalIndex:
         offset = 64 + cell_id * 256
         ctypes.memmove(ctypes.addressof(self.arena) + offset, ctypes.cast(_as_float_ptr(sig), ctypes.c_void_p), 128)
 
+    def _get_sub_cluster(self, cell_id: int) -> int:
+        offset = 64 + cell_id * 256 + 136
+        return ctypes.c_uint64.from_address(ctypes.addressof(self.arena) + offset).value
+
     def get_neighbors(self, cell_id: int) -> list:
         offset = 64 + cell_id * 256 + 144
         arr = (ctypes.c_uint64 * 6).from_address(ctypes.addressof(self.arena) + offset)
         return list(arr)
 
-    def _fit_cluster(self, base_id: int, vec_ids: list, sigs: list):
+    def _fit_cluster(self, base_id: int, vec_ids: list, sigs: list, spillover: bool = False):
         n = len(vec_ids)
         step = max(1, n // 125)
         for loc in range(125):
@@ -235,37 +242,25 @@ class OctoFractalIndex:
         for _ in range(2):
             local_buckets = [[] for _ in range(125)]
             for vid in vec_ids:
-                best_loc = 62
-                best_sc = -1e9
-                q_sig = sigs[vid]
-                cur = 62
-                for _hop in range(8):
-                    base_off = 64 + (base_id + cur) * 256
-                    c_sig = (ctypes.c_float * 32).from_address(ctypes.addressof(self.arena) + base_off)
-                    sc = sum(q_sig[j] * c_sig[j] for j in range(32))
-                    if sc > best_sc:
-                        best_sc = sc
-                        best_loc = cur
-                    improved = False
-                    for nb_global in self.get_neighbors(base_id + cur):
-                        nb_loc = nb_global - base_id
-                        nb_off = 64 + nb_global * 256
-                        n_sig = (ctypes.c_float * 32).from_address(ctypes.addressof(self.arena) + nb_off)
-                        nsc = sum(q_sig[j] * n_sig[j] for j in range(32))
-                        if nsc > best_sc:
-                            best_sc = nsc
-                            best_loc = nb_loc
-                            cur = nb_loc
-                            improved = True
-                    if not improved:
-                        break
-                local_buckets[best_loc].append(vid)
+                win_global = _lib.fk_route_subcluster32(self._arena_ptr, base_id, _as_float_ptr(sigs[vid]), 62)
+                local_buckets[win_global - base_id].append(vid)
 
             for loc in range(125):
                 b = local_buckets[loc]
                 if b:
                     mean_sig = [sum(sigs[vid][j] for vid in b) / len(b) for j in range(32)]
                     self._set_cell_sig(base_id + loc, _normalize(mean_sig))
+
+        if spillover:
+            final_buckets = [[] for _ in range(125)]
+            for vid in vec_ids:
+                sig_ptr = _as_float_ptr(sigs[vid])
+                w1 = _lib.fk_route_subcluster32(self._arena_ptr, base_id, sig_ptr, 62)
+                w2 = _lib.fk_route_subcluster32(self._arena_ptr, base_id, sig_ptr, 0)
+                final_buckets[w1 - base_id].append(vid)
+                if w2 != w1:
+                    final_buckets[w2 - base_id].append(vid)
+            return final_buckets
 
         return local_buckets
 
@@ -279,14 +274,14 @@ class OctoFractalIndex:
         self._matrix_ptr = _as_float_ptr(self._matrix)
 
         sigs = [embed_fano4(v) for v in norm_vecs]
-        root_buckets = self._fit_cluster(0, list(range(self.num_vectors)), sigs)
+        root_buckets = self._fit_cluster(0, list(range(self.num_vectors)), sigs, spillover=True)
         self.buckets = {}
 
         for loc, vec_ids in enumerate(root_buckets):
             if len(vec_ids) > self.split_threshold:
                 child_base = _lib.fk_subdivide_cell(self._arena_ptr, loc)
                 if child_base > 0:
-                    child_buckets = self._fit_cluster(child_base, vec_ids, sigs)
+                    child_buckets = self._fit_cluster(child_base, vec_ids, sigs, spillover=False)
                     for cloc, c_vids in enumerate(child_buckets):
                         if c_vids:
                             self.buckets[child_base + cloc] = array("i", c_vids)
@@ -300,25 +295,44 @@ class OctoFractalIndex:
         q_sig = embed_fano4(q)
         q_sig_ptr = _as_float_ptr(q_sig)
 
-        leaves = []
+        # 1. Find top root cells across 5 Klein poles
+        root_hits = []
         for start_off in (62, 0, 124, 24, 100):
-            leaf = _lib.fk_route_fractal32(self._arena_ptr, q_sig_ptr, start_off)
-            if leaf not in leaves:
-                leaves.append(leaf)
+            rc = _lib.fk_route_subcluster32(self._arena_ptr, 0, q_sig_ptr, start_off)
+            if rc not in root_hits:
+                root_hits.append(rc)
 
+        # Expand root hits with 1-hop Klein neighbors on root level
+        root_candidates = list(root_hits)
+        if expand_neighbors:
+            for rc in root_hits[:2]:
+                for nb in self.get_neighbors(rc):
+                    if nb not in root_candidates:
+                        root_candidates.append(nb)
+
+        # 2. Descend into subdivided clusters or collect leaf root cells
+        target_leaves = []
+        for rc in root_candidates:
+            sub_base = self._get_sub_cluster(rc)
+            if sub_base > 0:
+                for sub_off in (62, 0, 124):
+                    leaf = _lib.fk_route_subcluster32(self._arena_ptr, sub_base, q_sig_ptr, sub_off)
+                    if leaf not in target_leaves:
+                        target_leaves.append(leaf)
+                    if expand_neighbors:
+                        for lnb in self.get_neighbors(leaf):
+                            if lnb not in target_leaves:
+                                target_leaves.append(lnb)
+            else:
+                if rc not in target_leaves:
+                    target_leaves.append(rc)
+
+        # 3. Fast C-level array concatenation of candidate leaf buckets
         cand_ids = array("i")
-        seen_cells = set()
-        for cid in leaves:
-            if cid not in seen_cells:
-                seen_cells.add(cid)
-                if cid in self.buckets:
-                    cand_ids.extend(self.buckets[cid])
-            if expand_neighbors:
-                for ncid in self.get_neighbors(cid):
-                    if ncid not in seen_cells:
-                        seen_cells.add(ncid)
-                        if ncid in self.buckets:
-                            cand_ids.extend(self.buckets[ncid])
+        for cid in target_leaves:
+            b = self.buckets.get(cid)
+            if b:
+                cand_ids.extend(b)
 
         count = len(cand_ids)
         if count == 0:

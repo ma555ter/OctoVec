@@ -211,6 +211,19 @@ octo_batch_topk_avx2:
     ; Insertion sort into top-K buffer (descending)
     mov         rcx, r15
     dec         rcx                 ; pos = k - 1
+    ; Skip duplicate vector ID if already in Top-K
+    xor         rcx, rcx
+.dedup_chk:
+    cmp         rcx, r15
+    jge         .start_shift
+    cmp         edx, [r8 + rcx*4]
+    je          .next_cand
+    inc         rcx
+    jmp         .dedup_chk
+
+.start_shift:
+    mov         rcx, r15
+    dec         rcx
 .insert_shift:
     test        rcx, rcx
     jz          .insert_place
