@@ -1,5 +1,10 @@
 # OctoVec — Fano-Octonion & Klein Bottle Vector Search Engine
 
+[![x86-64 NASM Build & Test](https://github.com)](https://github.com)
+![Architecture](https://shields.io)
+![Assembler](https://shields.io)
+![License](https://shields.io)
+
 A zero-dependency, low-level vector search engine written in pure **x86-64 assembly (NASM + AVX2/FMA)** with a lightweight Python `ctypes` interface.
 
 ## Architecture
