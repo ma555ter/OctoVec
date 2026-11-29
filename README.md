@@ -40,6 +40,11 @@ PYTHONPATH=. python3 tests/test_persistence.py
 | **`float32` `.octo`** | 15.43 MB | 59.98 ms | **18.17 ms** |
 | **`int8` `.octo`** | **4.52 MB** | 31.89 ms | **6.02 ms** |
 
+
+## Dedication
+
+Dedicated to the memory of my grandfather, **Mikhail Vasilyevich Goryunov** (*Горюнов Михаил Васильевич*).
+
 ## License
 
 Apache License 2.0 — see `LICENSE` for details.
