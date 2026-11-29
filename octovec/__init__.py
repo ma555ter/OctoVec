@@ -352,3 +352,148 @@ class OctoFractalIndex:
             _as_float_ptr(top_scores),
         )
         return list(top_ids[:actual]), list(top_scores[:actual])
+
+
+_INT8_P = ctypes.POINTER(ctypes.c_int8)
+_UINT8_P = ctypes.POINTER(ctypes.c_uint8)
+
+_lib.octo_quantize_i8_avx2.argtypes = [_FLOAT_P, ctypes.c_size_t, _INT8_P, _INT32_P]
+_lib.octo_quantize_i8_avx2.restype = ctypes.c_float
+
+_lib.octo_dot_i8_avx2.argtypes = [_UINT8_P, _INT8_P, ctypes.c_size_t, ctypes.c_int32]
+_lib.octo_dot_i8_avx2.restype = ctypes.c_int32
+
+_lib.octo_batch_topk_i8_avx2.argtypes = [
+    _UINT8_P, _INT8_P, _INT32_P, _FLOAT_P, _INT32_P,
+    ctypes.c_size_t, ctypes.c_size_t, ctypes.c_size_t, _INT32_P, _FLOAT_P
+]
+_lib.octo_batch_topk_i8_avx2.restype = ctypes.c_size_t
+
+
+def quantize_i8(vec: array):
+    arr = _normalize(vec)
+    dim = len(arr)
+    dst = array("b", [0] * dim)
+    v_sum = ctypes.c_int32(0)
+    addr_d, _ = dst.buffer_info()
+    scale = _lib.octo_quantize_i8_avx2(
+        _as_float_ptr(arr), dim, ctypes.cast(addr_d, _INT8_P), ctypes.byref(v_sum)
+    )
+    return dst, v_sum.value, float(scale)
+
+
+class OctoInt8Index(OctoFractalIndex):
+    """4x Memory-Compressed AVX2 int8 (vpmaddubsw) + 125^N Fractal Klein Vector Index."""
+
+    def __init__(self, dim: int, capacity_cells: int = 50_000, split_threshold: int = 350):
+        super().__init__(dim=dim, capacity_cells=capacity_cells, split_threshold=split_threshold)
+        self._matrix_i8 = array("b")
+        self._matrix_i8_ptr = None
+        self._v_sums = array("i")
+        self._v_sums_ptr = None
+        self._v_scales = array("f")
+        self._v_scales_ptr = None
+
+    def build(self, vectors):
+        norm_vecs = [_normalize(v) for v in vectors]
+        self.num_vectors = len(norm_vecs)
+
+        self._matrix_i8 = array("b", [0] * (self.num_vectors * self.dim))
+        self._v_sums = array("i", [0] * self.num_vectors)
+        self._v_scales = array("f", [0.0] * self.num_vectors)
+
+        base_i8_addr, _ = self._matrix_i8.buffer_info()
+        sum_tmp = ctypes.c_int32(0)
+
+        for i, v in enumerate(norm_vecs):
+            dst_ptr = ctypes.cast(base_i8_addr + i * self.dim, _INT8_P)
+            sc = _lib.octo_quantize_i8_avx2(_as_float_ptr(v), self.dim, dst_ptr, ctypes.byref(sum_tmp))
+            self._v_sums[i] = sum_tmp.value
+            self._v_scales[i] = sc
+
+        self._matrix_i8_ptr = ctypes.cast(base_i8_addr, _INT8_P)
+        self._v_sums_ptr = _as_int32_ptr(self._v_sums)
+        self._v_scales_ptr = _as_float_ptr(self._v_scales)
+
+        sigs = [embed_fano4(v) for v in norm_vecs]
+        root_buckets = self._fit_cluster(0, list(range(self.num_vectors)), sigs, spillover=True)
+        self.buckets = {}
+
+        for loc, vec_ids in enumerate(root_buckets):
+            if len(vec_ids) > self.split_threshold:
+                child_base = _lib.fk_subdivide_cell(self._arena_ptr, loc)
+                if child_base > 0:
+                    child_buckets = self._fit_cluster(child_base, vec_ids, sigs, spillover=False)
+                    for cloc, c_vids in enumerate(child_buckets):
+                        if c_vids:
+                            self.buckets[child_base + cloc] = array("i", c_vids)
+                    continue
+            if vec_ids:
+                self.buckets[loc] = array("i", vec_ids)
+
+    def search(self, query, k: int = 10, expand_neighbors: bool = True):
+        q = _normalize(query)
+        q_sig = embed_fano4(q)
+        q_sig_ptr = _as_float_ptr(q_sig)
+
+        # Quantize query int8 -> shift +128 to uint8 for vpmaddubsw
+        q_i8, _, q_scale = quantize_i8(q)
+        q_u8 = array("B", ((x + 64) & 0xFF for x in q_i8))
+        q_u8_addr, _ = q_u8.buffer_info()
+        q_u8_ptr = ctypes.cast(q_u8_addr, _UINT8_P)
+
+        root_hits = []
+        for start_off in (62, 0, 124, 24, 100):
+            rc = _lib.fk_route_subcluster32(self._arena_ptr, 0, q_sig_ptr, start_off)
+            if rc not in root_hits:
+                root_hits.append(rc)
+
+        root_candidates = list(root_hits)
+        if expand_neighbors:
+            for rc in root_hits[:2]:
+                for nb in self.get_neighbors(rc):
+                    if nb not in root_candidates:
+                        root_candidates.append(nb)
+
+        target_leaves = []
+        for rc in root_candidates:
+            sub_base = self._get_sub_cluster(rc)
+            if sub_base > 0:
+                for sub_off in (62, 0, 124):
+                    leaf = _lib.fk_route_subcluster32(self._arena_ptr, sub_base, q_sig_ptr, sub_off)
+                    if leaf not in target_leaves:
+                        target_leaves.append(leaf)
+                    if expand_neighbors:
+                        for lnb in self.get_neighbors(leaf):
+                            if lnb not in target_leaves:
+                                target_leaves.append(lnb)
+            else:
+                if rc not in target_leaves:
+                    target_leaves.append(rc)
+
+        cand_ids = array("i")
+        for cid in target_leaves:
+            b = self.buckets.get(cid)
+            if b:
+                cand_ids.extend(b)
+
+        count = len(cand_ids)
+        if count == 0:
+            return [], []
+
+        top_ids = array("i", [-1] * k)
+        top_scores = array("f", [0.0] * k)
+
+        actual = _lib.octo_batch_topk_i8_avx2(
+            q_u8_ptr,
+            self._matrix_i8_ptr,
+            self._v_sums_ptr,
+            self._v_scales_ptr,
+            _as_int32_ptr(cand_ids),
+            count,
+            self.dim,
+            k,
+            _as_int32_ptr(top_ids),
+            _as_float_ptr(top_scores),
+        )
+        return list(top_ids[:actual]), [s * q_scale for s in top_scores[:actual]]
