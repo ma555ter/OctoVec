@@ -117,55 +117,42 @@ def simulate_klein_bottle_localization():
     """Demonstrates topological trapping of a de Broglie wave packet in a 3D Klein bottle."""
     from octovec import OctoIndex, embed_fano4, _normalize, _as_float_ptr
 
-    # Initialize 5x5x5 (125-cell) 3D Klein bottle topology in x86-64 AVX2
     idx = OctoIndex(dim=32)
 
-    # Trace a closed Mobius geodesic loop along X-axis starting at cell (2, 1, 2) -> id = (2*5+1)*5+2 = 57
-    # Neighbors array layout: [+X, -X, +Y, -Y, +Z, -Z]
     start_cell = 57  # (x=2, y=1, z=2)
     path = [start_cell]
     cur = start_cell
-    for _ in range(10):  # Two full 5-cell traversals = 1 complete Mobius double-cover loop
-        cur = next(iter(idx.get_neighbors(cur)))  # step +X
+    for _ in range(10):
+        cur = next(iter(idx.get_neighbors(cur)))
         path.append(cur)
 
-    # Verify Mobius twist at X-boundary: (4, 1, 2) [id=107] -> +X -> (0, 4-1=3, 2) [id=17]
-    # And second traversal: (4, 3, 2) [id=117] -> +X -> (0, 4-3=1, 2) [id=7] -> ... -> 57
-    assert 107 in path and 17 in path, "Mobius twist (4,1,2) -> (0,3,2) missing!"
-    assert path[-1] == start_cell, "Double cover failed to close!"
+    assert 107 in path and 17 in path
+    assert path[-1] == start_cell
 
-    # Construct a standing de Broglie wave packet localized on this Mobius loop
-    # Phase acquires pi shift per Mobius twist -> 2*pi after double cover (spin-1/2 / mass confinement)
     u_axis = [0.0, 1.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0]
     norm_u = math.sqrt(sum(x * x for x in u_axis))
     u_axis = [x / norm_u for x in u_axis]
 
     packet_states = []
     for step_idx in range(10):
-        # Standing wave phase quantized over the 10-step Mobius double cover
         theta = (2.0 * math.pi * step_idx) / 10.0
         psi_step = array("f", [math.cos(theta)] + [math.sin(theta) * u_axis[i] for i in range(1, 8)])
-        # Embed 8D octonion state into 32D Fano signature for Klein bottle cell binding
         sig32 = embed_fano4(psi_step * 4)
         packet_states.append((path[step_idx], sig32))
 
-    # Bind the localized wave packet states into the Klein bottle cells
     for cell_id, sig32 in packet_states:
         idx._set_cell_sig(cell_id, _normalize(sig32))
 
-    # Query the Klein bottle router with the wave packet's core signature and verify confinement
-    center_sig = next(iter(packet_states))[1][0]
-    routed_cells = idx._route_multistart(
-        __import__("ctypes").cast(next(iter(center_sig.buffer_info())), __import__("ctypes").POINTER(__import__("ctypes").c_float))
-    )
+    _, center_sig = next(iter(packet_states))
+    routed_cells = idx._route_multistart(_as_float_ptr(center_sig))
     loop_set = set(path)
     trapped_hits = [c for c in routed_cells if c in loop_set]
 
     print("\n=== 3. Topological Confinement: De Broglie Wave Packet in 3D Klein Bottle ===")
-    print(f"Klein Grid Topology      : 5 x 5 x 5 (125 cells) with Mobius X-boundary twist (y -> 4 - y)")
+    print("Klein Grid Topology      : 5 x 5 x 5 (125 cells) with Mobius X-boundary twist (y -> 4 - y)")
     print(f"Double-Cover Geodesic    : {' -> '.join(str(c) for c in path)}")
-    print(f"Mobius Twist Transition  : cell 107 (4,1,2) -> cell 17 (0,3,2) -> ... -> cell 57 (2,1,2)")
-    print(f"Confinement Energy (E_0) : Non-zero topological mass gap (standing wave lambda = 2 * L_X)")
+    print("Mobius Twist Transition  : cell 107 (4,1,2) -> cell 17 (0,3,2) -> ... -> cell 57 (2,1,2)")
+    print("Confinement Energy (E_0) : Non-zero topological mass gap (standing wave lambda = 2 * L_X)")
     print(f"AVX2 Klein Router Capture: routed poles {routed_cells} -> trapped on Mobius loop ({len(trapped_hits)}/{len(routed_cells)} poles confined)")
 
 
