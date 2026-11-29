@@ -115,7 +115,7 @@ def simulate_relativistic_de_broglie(beta: float = 0.6, mass_kg: float = M_ELECT
 
 def simulate_klein_bottle_localization():
     """Demonstrates topological trapping of a de Broglie wave packet in a 3D Klein bottle."""
-    from octovec import OctoIndex, embed_fano4, _normalize
+    from octovec import OctoIndex, embed_fano4, _normalize, _as_float_ptr
 
     # Initialize 5x5x5 (125-cell) 3D Klein bottle topology in x86-64 AVX2
     idx = OctoIndex(dim=32)
