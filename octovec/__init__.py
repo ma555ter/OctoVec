@@ -176,3 +176,165 @@ class OctoIndex:
             _as_float_ptr(top_scores),
         )
         return list(top_ids[:actual]), list(top_scores[:actual])
+
+
+_lib.fk_arena_init.argtypes = [ctypes.c_void_p, ctypes.c_uint64]
+_lib.fk_arena_init.restype = ctypes.c_int64
+
+_lib.fk_subdivide_cell.argtypes = [ctypes.c_void_p, ctypes.c_uint64]
+_lib.fk_subdivide_cell.restype = ctypes.c_int64
+
+_lib.fk_route_fractal32.argtypes = [ctypes.c_void_p, _FLOAT_P, ctypes.c_uint64]
+_lib.fk_route_fractal32.restype = ctypes.c_uint64
+
+
+class OctoFractalIndex:
+    """Hybrid 125^N Fractal Klein Bottle + 4-Octonion Fano Vector Search Engine."""
+
+    def __init__(self, dim: int, capacity_cells: int = 50_000, split_threshold: int = 350):
+        if dim % 32 != 0:
+            raise ValueError("Dimension must be a multiple of 32.")
+        self.dim = dim
+        self.capacity_cells = capacity_cells
+        self.split_threshold = split_threshold
+
+        self.arena = (ctypes.c_uint8 * (64 + capacity_cells * 256))()
+        self._arena_ptr = ctypes.cast(self.arena, ctypes.c_void_p)
+        if _lib.fk_arena_init(self._arena_ptr, capacity_cells) < 0:
+            raise RuntimeError("Failed to initialize fractal arena.")
+
+        self.buckets = {}
+        self._matrix = array("f")
+        self._matrix_ptr = None
+        self.num_vectors = 0
+
+    @property
+    def allocated_cells(self) -> int:
+        return ctypes.c_uint64.from_address(ctypes.addressof(self.arena) + 8).value
+
+    @property
+    def max_depth(self) -> int:
+        return ctypes.c_uint64.from_address(ctypes.addressof(self.arena) + 16).value
+
+    def _set_cell_sig(self, cell_id: int, sig: array):
+        offset = 64 + cell_id * 256
+        ctypes.memmove(ctypes.addressof(self.arena) + offset, ctypes.cast(_as_float_ptr(sig), ctypes.c_void_p), 128)
+
+    def get_neighbors(self, cell_id: int) -> list:
+        offset = 64 + cell_id * 256 + 144
+        arr = (ctypes.c_uint64 * 6).from_address(ctypes.addressof(self.arena) + offset)
+        return list(arr)
+
+    def _fit_cluster(self, base_id: int, vec_ids: list, sigs: list):
+        n = len(vec_ids)
+        step = max(1, n // 125)
+        for loc in range(125):
+            vid = vec_ids[(loc * step) % n]
+            self._set_cell_sig(base_id + loc, sigs[vid])
+
+        for _ in range(2):
+            local_buckets = [[] for _ in range(125)]
+            for vid in vec_ids:
+                best_loc = 62
+                best_sc = -1e9
+                q_sig = sigs[vid]
+                cur = 62
+                for _hop in range(8):
+                    base_off = 64 + (base_id + cur) * 256
+                    c_sig = (ctypes.c_float * 32).from_address(ctypes.addressof(self.arena) + base_off)
+                    sc = sum(q_sig[j] * c_sig[j] for j in range(32))
+                    if sc > best_sc:
+                        best_sc = sc
+                        best_loc = cur
+                    improved = False
+                    for nb_global in self.get_neighbors(base_id + cur):
+                        nb_loc = nb_global - base_id
+                        nb_off = 64 + nb_global * 256
+                        n_sig = (ctypes.c_float * 32).from_address(ctypes.addressof(self.arena) + nb_off)
+                        nsc = sum(q_sig[j] * n_sig[j] for j in range(32))
+                        if nsc > best_sc:
+                            best_sc = nsc
+                            best_loc = nb_loc
+                            cur = nb_loc
+                            improved = True
+                    if not improved:
+                        break
+                local_buckets[best_loc].append(vid)
+
+            for loc in range(125):
+                b = local_buckets[loc]
+                if b:
+                    mean_sig = [sum(sigs[vid][j] for vid in b) / len(b) for j in range(32)]
+                    self._set_cell_sig(base_id + loc, _normalize(mean_sig))
+
+        return local_buckets
+
+    def build(self, vectors):
+        norm_vecs = [_normalize(v) for v in vectors]
+        self.num_vectors = len(norm_vecs)
+
+        self._matrix = array("f")
+        for v in norm_vecs:
+            self._matrix.extend(v)
+        self._matrix_ptr = _as_float_ptr(self._matrix)
+
+        sigs = [embed_fano4(v) for v in norm_vecs]
+        root_buckets = self._fit_cluster(0, list(range(self.num_vectors)), sigs)
+        self.buckets = {}
+
+        for loc, vec_ids in enumerate(root_buckets):
+            if len(vec_ids) > self.split_threshold:
+                child_base = _lib.fk_subdivide_cell(self._arena_ptr, loc)
+                if child_base > 0:
+                    child_buckets = self._fit_cluster(child_base, vec_ids, sigs)
+                    for cloc, c_vids in enumerate(child_buckets):
+                        if c_vids:
+                            self.buckets[child_base + cloc] = array("i", c_vids)
+                    continue
+            if vec_ids:
+                self.buckets[loc] = array("i", vec_ids)
+
+    def search(self, query, k: int = 10, expand_neighbors: bool = True):
+        q = _normalize(query)
+        q_ptr = _as_float_ptr(q)
+        q_sig = embed_fano4(q)
+        q_sig_ptr = _as_float_ptr(q_sig)
+
+        leaves = []
+        for start_off in (62, 0, 124, 24, 100):
+            leaf = _lib.fk_route_fractal32(self._arena_ptr, q_sig_ptr, start_off)
+            if leaf not in leaves:
+                leaves.append(leaf)
+
+        cand_ids = array("i")
+        seen_cells = set()
+        for cid in leaves:
+            if cid not in seen_cells:
+                seen_cells.add(cid)
+                if cid in self.buckets:
+                    cand_ids.extend(self.buckets[cid])
+            if expand_neighbors:
+                for ncid in self.get_neighbors(cid):
+                    if ncid not in seen_cells:
+                        seen_cells.add(ncid)
+                        if ncid in self.buckets:
+                            cand_ids.extend(self.buckets[ncid])
+
+        count = len(cand_ids)
+        if count == 0:
+            return [], []
+
+        top_ids = array("i", [-1] * k)
+        top_scores = array("f", [0.0] * k)
+
+        actual = _lib.octo_batch_topk_avx2(
+            q_ptr,
+            self._matrix_ptr,
+            _as_int32_ptr(cand_ids),
+            count,
+            self.dim,
+            k,
+            _as_int32_ptr(top_ids),
+            _as_float_ptr(top_scores),
+        )
+        return list(top_ids[:actual]), list(top_scores[:actual])
