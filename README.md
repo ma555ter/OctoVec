@@ -1,7 +1,7 @@
 # OctoVec v0.5.0 — Fano-Octonion & 125^N Fractal Klein Bottle Vector Search Engine
 
 > *«Вселенная не играет в кости. Не её масштаб.»*  
-> *Посвящается памяти моего деда, — механика с абсолютным слухом, который был моим педантичным романтиком, архивом смысла.*
+> *To the memory of my grandpa — a mechanic with absolute pitch, my pedantic romantic, an archive of meaning.*
 
 [![DOI](https://zenodo.org/badge/DOI/10.5281/zenodo.25023158.svg)](https://doi.org/10.5281/zenodo.25023158)
 [![x86-64 NASM Build & Test](https://github.com/ma555ter/OctoVec/actions/workflows/ci.yml/badge.svg)](https://github.com/ma555ter/OctoVec/actions/workflows/ci.yml)
@@ -47,7 +47,7 @@ PYTHONPATH=. python3 tests/test_persistence.py
 
 ## Dedication
 
-Dedicated to the memory of my grandfather, **Mikhail Vasilyevich Goryunov** (*Горюнов Михаил Васильевич*).
+To the memory of my grandpa — **Mikhail Vasilyevich Goryunov**, a mechanic with absolute pitch, my pedantic romantic, an archive of meaning.
 
 ## License
 
