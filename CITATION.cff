@@ -1,0 +1,22 @@
+cff-version: 1.2.0
+message: "If you use OctoVec in your research or engineering work, please cite it using these metadata."
+title: "OctoVec: Fano-Octonion & 125^N Fractal Klein Bottle Vector Search Engine in Pure x86-64 AVX2 Assembly"
+version: 0.5.0
+doi: 10.5281/zenodo.25023158
+date-released: 2026-12-09
+url: "https://github.com/ma555ter/OctoVec"
+repository-code: "https://github.com{repo}"
+license: Apache-2.0
+authors:
+  - alias: "ma555ter"
+    name: "Sergey Loginov"
+keywords:
+  - vector-search
+  - octonions
+  - fano-plane
+  - psl2-7
+  - klein-bottle
+  - fractal-indexing
+  - x86-64-assembly
+  - avx2-simd
+  - int8-quantization
